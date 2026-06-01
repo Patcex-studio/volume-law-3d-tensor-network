@@ -23,6 +23,7 @@ from mera3d_prototype import (
     resource_counts,
     count_parameters,
     build_3d_hierarchical_network,
+    local_site_expectation,
     get_local_lightcone,
 )
 
@@ -205,13 +206,70 @@ class TestHierarchicalNetworkStructure:
         k = bond_dim_for_L(L)
         network, _ = build_3d_hierarchical_network(L, k)
         
-        # First level should have L/2 layers in z direction
+        # First level should have x,y,z tensors in the expected compressed layout
         first_level = network[0]
         assert "x" in first_level and "y" in first_level and "z" in first_level
         
-        # x_tensors should be at least of size (L/2) * L * L
+        # x_tensors should be of size (L/2) * L * L
         x_count = len(first_level["x"]) * len(first_level["x"][0]) * len(first_level["x"][0][0])
         assert x_count == (L // 2) * L * L, f"x tensor count mismatch"
+
+    def test_hierarchical_network_local_site_expectations_match_explicit_L2_state(self):
+        """Verify local expectations from the hierarchical L=2 network match the explicit contracted state."""
+        L = 2
+        k = 4
+        network, root_vector = build_3d_hierarchical_network(L, k, seed=12345)
+        level = network[0]
+
+        x00 = level["x"][0][0][0]
+        x01 = level["x"][0][1][0]
+        x10 = level["x"][0][0][1]
+        x11 = level["x"][0][1][1]
+        y0 = level["y"][0][0][0]
+        y1 = level["y"][0][0][1]
+        z0 = level["z"][0][0][0]
+
+        psi = np.zeros((2, 2, 2, 2, 2, 2, 2, 2), dtype=np.complex128)
+        for p000 in range(2):
+            for p100 in range(2):
+                for p010 in range(2):
+                    for p110 in range(2):
+                        for p001 in range(2):
+                            for p101 in range(2):
+                                for p011 in range(2):
+                                    for p111 in range(2):
+                                        amp = 0 + 0j
+                                        for a00 in range(k):
+                                            for a01 in range(k):
+                                                for a10 in range(k):
+                                                    for a11 in range(k):
+                                                        t00 = x00[a00, p000, p100]
+                                                        t01 = x01[a01, p010, p110]
+                                                        t10 = x10[a10, p001, p101]
+                                                        t11 = x11[a11, p011, p111]
+                                                        for b0 in range(k):
+                                                            for b1 in range(k):
+                                                                y0val = y0[b0, a00, a01]
+                                                                y1val = y1[b1, a10, a11]
+                                                                zval = z0[:, b0, b1]
+                                                                amp += np.vdot(root_vector, zval) * y0val * y1val * t00 * t01 * t10 * t11
+                                        psi[p000, p100, p010, p110, p001, p101, p011, p111] = amp
+
+        assert np.isclose(np.linalg.norm(psi), 1.0, atol=1e-10)
+
+        z_op = pauli_z()
+        coords = [(x, y, z) for x in range(2) for y in range(2) for z in range(2)]
+        for coord in coords:
+            x, y, z = coord
+            idx = x + 2 * y + 4 * z
+            axes = list(range(8))
+            keep = [idx]
+            rho = np.tensordot(psi, psi.conj(), axes=( [i for i in axes if i not in keep], [i for i in axes if i not in keep] ))
+            expected = np.trace(z_op @ rho)
+            actual = local_site_expectation(network, root_vector, coord, z_op)
+            assert np.isclose(expected, actual, atol=1e-10), (
+                f"Mismatch at coord {coord}: explicit {expected}, local {actual}"
+            )
 
 
 class TestTwoPointCorrelations:

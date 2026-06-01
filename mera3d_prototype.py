@@ -63,17 +63,17 @@ def resource_counts(L: int, k: int | None = None) -> dict:
     level = 0
     while size > 1:
         child_dim = 2 if size == L else k
-        # x_tensors: (size//2) * size * size, shape (k, child_dim, child_dim)
+        # x_tensors: [x_compressed][y][z] -> (size//2) * size * size, shape (k, child_dim, child_dim)
         num_x = (size // 2) * size * size
         num_tensors += num_x
         num_complex_params += num_x * k * child_dim * child_dim
         
-        # y_tensors: (size//2) * (size//2) * size, shape (k, k, k)
+        # y_tensors: [x_compressed][y_compressed][z] -> (size//2) * (size//2) * size, shape (k, k, k)
         num_y = (size // 2) * (size // 2) * size
         num_tensors += num_y
         num_complex_params += num_y * k * k * k
         
-        # z_tensors: (size//2) * (size//2) * (size//2), shape (k, k, k)
+        # z_tensors: [x_compressed][y_compressed][z_compressed] -> (size//2) * (size//2) * (size//2), shape (k, k, k)
         num_z = (size // 2) * (size // 2) * (size // 2)
         num_tensors += num_z
         num_complex_params += num_z * k * k * k
@@ -271,7 +271,7 @@ def build_toy_state(k: int = 4, seed: int = 12345) -> tuple[np.ndarray, np.ndarr
     S0 = normalize_isometry(S0, axis=0)
     S1 = normalize_isometry(S1, axis=0)
     T = rng.normal(size=(k, k)) + 1j * rng.normal(size=(k, k))
-    T = normalize_isometry(T, axis=0)
+    T /= np.linalg.norm(T)
     psi = np.tensordot(T, S0, axes=([0], [0]))
     psi = np.tensordot(psi, S1, axes=([0], [0]))
     psi = psi.reshape(-1)
@@ -353,6 +353,7 @@ def build_3d_hierarchical_network(L: int, k: int, seed: int = 12345) -> tuple[li
     size = L
     while size > 1:
         child_dim = 2 if size == L else k
+        # x_tensors[x_compressed][y][z] with shape (k, child_dim, child_dim)
         x_tensors = [
             [
                 [random_isometry((k, child_dim, child_dim), rng) for _ in range(size)]
@@ -360,6 +361,7 @@ def build_3d_hierarchical_network(L: int, k: int, seed: int = 12345) -> tuple[li
             ]
             for _ in range(size // 2)
         ]
+        # y_tensors[x_compressed][y_compressed][z] with shape (k, k, k)
         y_tensors = [
             [
                 [random_isometry((k, k, k), rng) for _ in range(size)]
@@ -367,6 +369,7 @@ def build_3d_hierarchical_network(L: int, k: int, seed: int = 12345) -> tuple[li
             ]
             for _ in range(size // 2)
         ]
+        # z_tensors[x_compressed][y_compressed][z_compressed] with shape (k, k, k)
         z_tensors = [
             [
                 [random_isometry((k, k, k), rng) for _ in range(size // 2)]
